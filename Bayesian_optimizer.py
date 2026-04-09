@@ -16,6 +16,7 @@ class OptimizationMode(Enum):
     """优化模式枚举"""
     ABSORBANCE = "absolute_absorbance"  # 绝对吸光度优化
     EFFICIENCY = "reaction_efficiency"  # 反应产出效率优化
+    CONVERSION = "conversion_efficiency"  # 转化效率优化（新增）
 
 @dataclass
 class OptimizationBounds:
@@ -119,6 +120,14 @@ class BayesianOptimizer:
         elif self.mode == OptimizationMode.EFFICIENCY:
             # 反应效率 = 吸光度 × (泵1流速 + 泵2流速)
             return absorbance * (flow1 + flow2)
+        elif self.mode == OptimizationMode.CONVERSION:
+            # 转化效率 = 吸光度 × (泵1流速 + 泵2流速) ÷ 泵1流速
+            # 注意：需要避免除零错误
+            with np.errstate(divide='ignore', invalid='ignore'):
+                conversion = absorbance * (flow1 + flow2) / flow1
+                # 将无穷大或NaN替换为0（当flow1为0时）
+                conversion = np.nan_to_num(conversion, nan=0.0, posinf=0.0, neginf=0.0)
+            return conversion
         else:
             raise ValueError(f"未知的优化模式: {self.mode}")
     
@@ -336,7 +345,7 @@ class FlowReactionOptimizerAPI:
                 - flow1_min, flow1_max
                 - flow2_min, flow2_max
                 - temp_min, temp_max
-            mode: 优化模式 ('absolute_absorbance' 或 'reaction_efficiency')
+            mode: 优化模式 ('absolute_absorbance', 'reaction_efficiency', 或 'conversion_efficiency')
             acquisition_function: 采集函数 ('ei' 或 'ucb')
         """
         # 设置默认边界
@@ -365,8 +374,10 @@ class FlowReactionOptimizerAPI:
             self.mode = OptimizationMode.ABSORBANCE
         elif mode == "reaction_efficiency":
             self.mode = OptimizationMode.EFFICIENCY
+        elif mode == "conversion_efficiency":
+            self.mode = OptimizationMode.CONVERSION
         else:
-            raise ValueError(f"未知的优化模式: {mode}")
+            raise ValueError(f"未知的优化模式: {mode}. 支持的模式: 'absolute_absorbance', 'reaction_efficiency', 'conversion_efficiency'")
         
         # 创建优化器
         self.optimizer = BayesianOptimizer(
@@ -388,7 +399,7 @@ class FlowReactionOptimizerAPI:
         参数:
             csv_path: 历史数据CSV文件路径
             bounds: 边界设置
-            mode: 优化模式
+            mode: 优化模式 ('absolute_absorbance', 'reaction_efficiency', 或 'conversion_efficiency')
             acquisition_function: 采集函数
             n_restarts: 优化重启次数
             
@@ -427,7 +438,7 @@ class FlowReactionOptimizerAPI:
                 }
             }
             
-            # 6. 如果是最佳模式，计算历史最佳条件
+            # 6. 根据优化模式计算历史最佳条件
             if mode == "absolute_absorbance":
                 best_idx = data['absorbance'].idxmax()
                 result['historical_best'] = {
@@ -445,6 +456,17 @@ class FlowReactionOptimizerAPI:
                     'temperature': float(data.loc[best_idx, 'temperature']),
                     'absorbance': float(data.loc[best_idx, 'absorbance']),
                     'efficiency': float(efficiency[best_idx])
+                }
+            elif mode == "conversion_efficiency":
+                # 转化效率 = 吸光度 × (泵1流速 + 泵2流速) ÷ 泵1流速
+                conversion = data['absorbance'] * (data['flow1'] + data['flow2']) / data['flow1']
+                best_idx = conversion.idxmax()
+                result['historical_best'] = {
+                    'flow1': float(data.loc[best_idx, 'flow1']),
+                    'flow2': float(data.loc[best_idx, 'flow2']),
+                    'temperature': float(data.loc[best_idx, 'temperature']),
+                    'absorbance': float(data.loc[best_idx, 'absorbance']),
+                    'conversion_efficiency': float(conversion[best_idx])
                 }
             
             return result
@@ -703,12 +725,54 @@ def main():
     
     print()
     
-    # 示例5: 预测特定条件的响应
+    # 示例5: 转化效率优化（新增）
     print("=" * 50)
-    print("示例5: 预测特定条件的响应")
+    print("示例5: 转化效率优化（新增）")
     print("=" * 50)
     
-    # 使用之前训练的模型进行预测
+    result = api.optimize(
+        csv_path='example_experiment_data.csv',
+        bounds={
+            'flow1_min': 0.005,
+            'flow1_max': 9.990,
+            'flow2_min': 0.005,
+            'flow2_max': 9.990,
+            'temp_min': 20.0,
+            'temp_max': 70.0
+        },
+        mode='conversion_efficiency',
+        acquisition_function='ei'
+    )
+    
+    if result['status'] == 'success':
+        print("优化成功!")
+        print(f"优化模式: {result['optimization_mode']}")
+        print("\n推荐的下一个实验条件:")
+        rec = result['recommendation']
+        print(f"  泵1流速: {rec['flow1']:.3f} mL/min")
+        print(f"  泵2流速: {rec['flow2']:.3f} mL/min")
+        print(f"  温度: {rec['temperature']:.1f} °C")
+        print(f"  预期转化效率值: {rec['expected_value']:.4f}")
+        print(f"  不确定性: {rec['uncertainty']:.4f}")
+        
+        print("\n历史最佳条件:")
+        hist_best = result['historical_best']
+        print(f"  泵1流速: {hist_best['flow1']:.3f} mL/min")
+        print(f"  泵2流速: {hist_best['flow2']:.3f} mL/min")
+        print(f"  温度: {hist_best['temperature']:.1f} °C")
+        print(f"  吸光度: {hist_best['absorbance']:.4f}")
+        print(f"  转化效率: {hist_best['conversion_efficiency']:.4f}")
+    else:
+        print(f"优化失败: {result['message']}")
+    
+    print()
+    
+    # 示例6: 预测特定条件的响应
+    print("=" * 50)
+    print("示例6: 预测特定条件的响应")
+    print("=" * 50)
+    
+    # 使用之前训练的模型进行预测（最后一次优化使用的是conversion_efficiency模式）
     test_conditions = {
         'flow1': 2.5,
         'flow2': 2.5,
@@ -748,6 +812,7 @@ def api_optimize():
         - csv_data: CSV数据字符串 或 file_path: CSV文件路径
         - bounds: 边界设置 (可选)
         - mode: 优化模式 (可选, 默认 'absolute_absorbance')
+               支持: 'absolute_absorbance', 'reaction_efficiency', 'conversion_efficiency'
         - acquisition_function: 采集函数 (可选, 默认 'ei')
         - n_restarts: 优化重启次数 (可选, 默认 25)
     """
@@ -914,6 +979,11 @@ if __name__ == '__main__':
     # 运行示例
     print("流动化学反应贝叶斯优化API")
     print("=" * 50)
+    print("支持的优化模式:")
+    print("  1. absolute_absorbance   - 绝对吸光度优化")
+    print("  2. reaction_efficiency   - 反应产出效率优化")
+    print("  3. conversion_efficiency - 转化效率优化（新增）")
+    print("=" * 50)
     
     # 运行示例代码
     main()
@@ -932,5 +1002,9 @@ if __name__ == '__main__':
         print("  POST /api/predict   - 预测条件响应")
         print("  POST /api/design    - 生成初始实验设计")
         print("  GET  /api/health    - 健康检查")
+        print("\n优化模式说明:")
+        print("  - absolute_absorbance: 最大化UV吸光度")
+        print("  - reaction_efficiency: 最大化吸光度 × (流速1+流速2)")
+        print("  - conversion_efficiency: 最大化吸光度 × (流速1+流速2) / 流速1")
         print("\n服务器运行在: http://127.0.0.1:5000")
         app.run(debug=True, host='0.0.0.0', port=5000)

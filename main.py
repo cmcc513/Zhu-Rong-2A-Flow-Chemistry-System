@@ -461,7 +461,7 @@ class FlowReactionOptimizerGUI:
         self.system_status_var = tk.StringVar(value="未就绪")
         ttk.Label(status_frame, text="当前状态:").grid(row=0, column=0, padx=(0, 10))
         ttk.Label(status_frame, textvariable=self.system_status_var,
-                 font=("Arial", 14, "bold")).grid(row=0, column=1)
+                font=("Arial", 14, "bold")).grid(row=0, column=1)
 
         self.update_system_status()
 
@@ -471,8 +471,9 @@ class FlowReactionOptimizerGUI:
 
         ttk.Label(manual_frame, text="优化模式:").grid(row=0, column=0, padx=(0, 10))
         self.manual_mode_var = tk.StringVar(value="absolute_absorbance")
+        # 修改：添加 conversion_efficiency 选项
         mode_combo = ttk.Combobox(manual_frame, textvariable=self.manual_mode_var,
-                                 values=["absolute_absorbance", "reaction_efficiency"], width=20)
+                                 values=["absolute_absorbance", "reaction_efficiency", "conversion_efficiency"], width=25)
         mode_combo.grid(row=0, column=1, padx=(0, 20))
 
         self.manual_optimize_button = ttk.Button(manual_frame, text="优化",
@@ -497,8 +498,9 @@ class FlowReactionOptimizerGUI:
 
         ttk.Label(auto_frame, text="优化模式:").grid(row=0, column=0, padx=(0, 10))
         self.auto_mode_var = tk.StringVar(value="absolute_absorbance")
+        # 修改：添加 conversion_efficiency 选项
         auto_mode_combo = ttk.Combobox(auto_frame, textvariable=self.auto_mode_var,
-                                      values=["absolute_absorbance", "reaction_efficiency"], width=20)
+                                      values=["absolute_absorbance", "reaction_efficiency", "conversion_efficiency"], width=25)
         auto_mode_combo.grid(row=0, column=1, padx=(0, 20))
 
         ttk.Label(auto_frame, text="保留时间 (秒):").grid(row=0, column=2, padx=(0, 10))
@@ -816,13 +818,24 @@ class FlowReactionOptimizerGUI:
 
             if result['status'] == 'success':
                 recommendation = result['recommendation']
+            
+                # 根据模式显示不同的预期值标签
+                if mode == "absolute_absorbance":
+                    expected_label = "预期吸光度"
+                elif mode == "reaction_efficiency":
+                    expected_label = "预期效率值"
+                elif mode == "conversion_efficiency":
+                    expected_label = "预期转化效率"
+                else:
+                    expected_label = "预期值"
+            
                 self.manual_recommendation_text.delete(1.0, tk.END)
                 self.manual_recommendation_text.insert(tk.END,
                     f"推荐条件:\n"
                     f"泵A流速: {recommendation['flow1']:.3f} mL/min\n"
                     f"泵B流速: {recommendation['flow2']:.3f} mL/min\n"
                     f"温度: {recommendation['temperature']:.1f} °C\n"
-                    f"预期值: {recommendation['expected_value']:.4f}\n"
+                    f"{expected_label}: {recommendation['expected_value']:.4f}\n"
                     f"不确定性: {recommendation['uncertainty']:.4f}"
                 )
 
@@ -920,6 +933,16 @@ class FlowReactionOptimizerGUI:
     def auto_optimization_loop(self):
         """自动优化循环"""
         mode = self.auto_mode_var.get()
+    
+        # 根据模式显示不同的目标标签
+        if mode == "absolute_absorbance":
+            target_label = "吸光度"
+        elif mode == "reaction_efficiency":
+            target_label = "效率值"
+        elif mode == "conversion_efficiency":
+            target_label = "转化效率"
+        else:
+            target_label = "目标值"
 
         while self.auto_optimization_running:
             try:
@@ -946,6 +969,7 @@ class FlowReactionOptimizerGUI:
                 recommendation = result['recommendation']
                 self.auto_status_text.insert(tk.END,
                     f"推荐条件: 泵A={recommendation['flow1']:.3f}, 泵B={recommendation['flow2']:.3f}, 温度={recommendation['temperature']:.1f}\n"
+                    f"预期{target_label}: {recommendation['expected_value']:.4f}\n"
                 )
 
                 # 应用条件
